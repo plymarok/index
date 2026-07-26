@@ -1,0 +1,77 @@
+ule métier de capture d'écran —</strong>
+    <span id="appVersion"></span>
+  </div>
+  <div class="export-group">
+    <label class="export-field"><span>Nom du dossier</span><input id="zipName" value="Dossier PDF" placeholder="Mon dossier"></label>
+    <button class="export-button folder" id="quickZip">Exporter le dossier</button>
+  </div>
+  <button class="reset-button" id="clearAll" type="button">RESET</button>
+  <div class="export-group">
+    <label class="export-field"><span>Nom du PDF</span><input id="pdfName" placeholder="Mon document"></label>
+    <button class="export-button" id="viewPdf">Exporter le PDF</button>
+  </div>
+  <button id="closePattern" hidden></button>
+  <button id="newPattern" hidden></button>
+</header>
+<div class="layout">
+  <aside class="left" id="templates">
+    <button class="template" data-type="combo"><div class="diagram combo"><div class="d-row"><span class="d-box" data-label="CAPTURE 1"></span><span class="d-box" data-label="CAPTURE 2"></span></div><span class="d-box" data-label="CC"></span><span class="d-box d-center" data-label="INDEX"></span></div></button>
+    <button class="template" data-type="index-cc"><div class="diagram index-cc"><div class="d-row"><span class="d-box" data-label="CAPTURE 1"></span><span class="d-box" data-label="CAPTURE 2"></span></div><span class="d-box" data-label="CC"></span><div class="d-row"><span class="d-box" data-label="CAPTURE 3"></span><span class="d-box" data-label="CAPTURE 4"></span></div></div></button>
+    <button class="template" data-type="stack-cc"><div class="diagram stack-cc"><span class="d-box d-center" data-label="INDEX"></span><span class="d-box" data-label="CC"></span></div></button>
+    <button class="template" data-type="free"><div class="diagram d-free"><span class="d-box" data-label="LIBRE 1"></span><span class="d-box" data-label="LIBRE 2"></span><span class="d-box" data-label="LIBRE 3"></span><span class="d-box" data-label="LIBRE 4"></span></div></button>
+    <button class="template" data-type="document-a4"><div class="diagram document-a4"><span class="d-box" data-label="DOCUMENT A4 PAYSAGE"></span></div></button>
+  </aside>
+  <main class="center"><div class="viewer" id="viewer"></div><div class="status"><b id="statusName"></b><span id="statusInfo"></span></div></main>
+  <aside class="pattern-rail" id="strip"></aside>
+</div>
+</div>
+<input id="ccPicker" type="file" accept="application/pdf,.pdf,image/*,text/plain,.txt" hidden>
+<div class="toast" id="toast"></div>
+<!-- V1.03 : le cadre CC accepte PDF, image et texte brut par glisser-déposer, explorateur ou Ctrl+V. -->
+<!-- V1.02 : le cadre INDEX utilise désormais toute la largeur utile du CC, avec une hauteur automatiquement ajustée au document. -->
+<!-- V1.01 : ajout du gabarit Document A4 paysage, une seule capture ajustée sans troncature. -->
+<!-- V1 : nom final du PDF visible, titres de compositions espacés, CC encadré en noir en haut et en bas. -->
+<!-- PASSE 4 : inventaire fonctionnel, aucune suppression automatique. -->
+<script>
+'use strict';
+const APP_VERSION=document.documentElement.dataset.appVersion||'V?';
+document.title=`Module métier de capture d'écran — ${APP_VERSION}`;
+if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+const PDFDocument=window.PDFLib?.PDFDocument,rgb=window.PDFLib?.rgb,$=id=>document.getElementById(id);
+const CAPTURE_RATIO=1.4486179825850694,INDEX_RATIO=2.073943661971831,CC_RATIO=1.4141129032258062,A4_LANDSCAPE_WIDTH=841.68,A4_LANDSCAPE_HEIGHT=595.2,A4_LANDSCAPE_RATIO=A4_LANDSCAPE_WIDTH/A4_LANDSCAPE_HEIGHT,INDEX_WIDTH=1;
+const PDF_PREVIEW_SCALE=4,TEXT_RENDER_WIDTH=2200,TEXT_RENDER_SCALE=3,TEXT_RENDER_PADDING=72,TEXT_RENDER_FONT_SIZE=38;
+function safeAspectRatio(item,fallback){const width=Number(item?.width||0),height=Number(item?.height||0);return width>0&&height>0?width/height:fallback}
+let nextId=1,nextImportId=1;
+const state={patterns:[],activeId:null,target:null,editor:null,objectUrls:new Set(),importOperations:new Map(),importGeneration:0,pendingCcPatternId:null};
+const miniatureRatios=new Map();
+let lastScrolledPatternId=null;
+const els={appVersion:$('appVersion'),pdfName:$('pdfName'),zipName:$('zipName'),viewPdf:$('viewPdf'),quickZip:$('quickZip'),closePattern:$('closePattern'),newPattern:$('newPattern'),clearAll:$('clearAll'),templates:$('templates'),strip:$('strip'),viewer:$('viewer'),statusName:$('statusName'),statusInfo:$('statusInfo'),toast:$('toast'),ccPicker:$('ccPicker')};
+els.appVersion.textContent=APP_VERSION;
+function notify(text){els.toast.textContent=text;els.toast.classList.add('show');clearTimeout(notify.timer);notify.timer=setTimeout(()=>els.toast.classList.remove('show'),1800)}
+function safe(value){return String(value||'Composition').replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim()||'Composition'}
+function esc(value){return String(value).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function isPdf(file){return file&&(file.type==='application/pdf'||/\.pdf$/i.test(file.name||''))}
+function isImage(file){return file&&String(file.type||'').startsWith('image/')}
+function isTextFile(file){return file&&(String(file.type||'').toLowerCase()==='text/plain'||/\.txt$/i.test(file.name||''))}
+function isPdfItem(item){return !!item&&(item.mime==='application/pdf'||(!item.mime&&Number(item.pageCount)>0))}
+const loadImage=src=>new Promise((resolve,reject)=>{const image=new Image();image.onload=()=>resolve(image);image.onerror=reject;image.src=src});
+function registerObjectUrl(blob){const url=URL.createObjectURL(blob);state.objectUrls.add(url);return url}
+function releaseObjectUrl(url){if(typeof url!=='string'||!url.startsWith('blob:'))return;try{URL.revokeObjectURL(url)}catch(_){}state.objectUrls.delete(url)}
+const canvasBlob=(canvas,type='image/png',quality)=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('Conversion image impossible.')),type,quality));
+async function thumbnailUrl(source,maxWidth=480,maxHeight=360){const width=source.naturalWidth||source.width||0,height=source.naturalHeight||source.height||0;if(!width||!height)return null;const scale=Math.min(1,maxWidth/width,maxHeight/height);if(scale>=1)return null;const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));const context=canvas.getContext('2d',{alpha:true});context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(source,0,0,canvas.width,canvas.height);return registerObjectUrl(await canvasBlob(canvas,'image/png'))}
+function blankPattern(type='combo'){return{id:nextId++,name:`Composition ${nextId-1}`,pdfNameManual:false,type,closed:false,reverse:false,cc:null,captures:[],index:null}}
+function createPattern(type='combo'){const pattern=blankPattern(type);state.patterns.push(pattern);state.activeId=pattern.id;state.target=null;state.editor=null;return pattern}
+function active(){return state.patterns.find(pattern=>pattern.id===state.activeId)||null}
+function typeLabel(type){return({combo:'2 captures + CC + Index','index-cc':'4 captures + CC','stack-cc':'Index + CC',free:'Libre','document-a4':'Document A4 paysage'})[type]||'Composition'}
+function parseCcInfo(value){const raw=String(value||'').replace(/\.pdf$/i,'').trim();if(!raw)return null;const normalized=raw.replace(/[._-]+/g,' ').replace(/\s+/g,' ').trim();const bta=normalized.match(/\bBTA\s*(\d+)\b/i);if(!bta)return null;const tail=normalized.slice((bta.index||0)+bta[0].length);const date=tail.match(/\b(0?[1-9]|1[0-2])\s+(20\d{2})\b/);if(!date)return null;const month=String(Number(date[1])).padStart(2,'0'),year=date[2];return{bta:`BTA${bta[1]}`,month,year,key:Number(year)*12+Number(month)}}
+function automaticFolderName(){const infos=state.patterns.map(pattern=>parseCcInfo(pattern?.cc?.name||pattern?.name)).filter(Boolean);if(!infos.length)return'';infos.sort((a,b)=>a.key-b.key);if(infos.length===1){const one=infos[0];return`CC_${one.bta}_${one.month}-${one.year}`}const first=infos[0],last=infos[infos.length-1],btas=[...new Set(infos.map(info=>info.bta))];const bta=btas.length===1?btas[0]:btas.join('-');return`Documents ${bta}_${first.month}-${first.year} au ${last.month}-${last.year}`}
+function syncAutomaticFolderName(){const name=automaticFolderName();if(name)els.zipName.value=name}
+function pdfExportName(pattern){const raw=String(pattern?.name||pattern?.cc?.name||`Document ${patternPosition(pattern)+1}`).trim().replace(/\.pdf$/i,'');return`${safe(raw)}.pdf`}
+function singlePdfExportName(pattern){const manual=String(pattern?.name||'').trim().replace(/\.pdf$/i,'');if(pattern?.pdfNameManual&&manual)return`${safe(manual)}.pdf`;const info=parseCcInfo(pattern?.cc?.name||pattern?.name);if(info)return`CC+_${info.bta}_${info.month}-${info.year}.pdf`;return pdfExportName(pattern)}
+function miniatureName(pattern,position){const raw=String(pattern?.cc?.name||pattern?.name||`Quick PDF ${position+1}`).replace(/\.pdf$/i,'').trim();const cleaned=raw.replace(/^\s*cc[\s_-]*/i,'').replace(/\s*\(\d+\)\s*$/,'').trim();const bta=cleaned.match(/\b(BTA\d+)\b/i),date=cleaned.match(/\b(0?[1-9]|1[0-2])[\s._-]+(20\d{2})\b/);if(bta&&date)return `${bta[1].toUpperCase()}_${String(date[1]).padStart(2,'0')}-${date[2]}`;return cleaned.replace(/\s+/g,'_')||`Quick_PDF_${position+1}`}
+function patternPosition(pattern){const index=state.patterns.findIndex(item=>item.id===pattern?.id);return index<0?0:index}
+function hasContent(pattern){return !!(pattern&&(pattern.cc||pattern.index||pattern.captures.some(Boolean)))}
+function ensureHighlights(item){if(item&&!Array.isArray(item.highlights))item.highlights=[];return item}
+function patternById(patternId){return state.patterns.find(pattern=>pattern.id===Number(patternId))||null}
+function importKey(patternId,kind,index=null){return `${Number(patternId)}:${kind}:${index===null?'':Number(index)}`}
+function beginImport(patternId,kind,index=null){cons
