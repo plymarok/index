@@ -1,0 +1,162 @@
+    type:'pending-right',
+    pointerId:event.pointerId,
+    button:2,
+    startClientX:event.clientX,
+    startClientY:event.clientY,
+    x1:x,
+    y1:y,
+    x2:x,
+    y2:y,
+    color:'#0a84ff',
+    stroke:editor.arrowThickness/rect.height,
+    opacity:.98,
+    moved:false
+   };
+   return;
+  }
+
+  const h=Math.min(.2,editor.highlightThickness/rect.height);
+  current={
+   type:'highlight',
+   pointerId:event.pointerId,
+   button:0,
+   startX:x,
+   x,
+   y:Math.max(0,y-h/2),
+   w:0,
+   h,
+   color:editor.color,
+   opacity:.9
+  };
+
+  ensureHighlights(item).highlights.push(current);
+  renderMarks(overlay,item);
+ });
+
+ overlay.addEventListener('pointermove',event=>{
+  if(!current||event.pointerId!==current.pointerId)return;
+
+  const rect=overlay.getBoundingClientRect();
+  const x=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width));
+  const y=Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height));
+
+  if(current.type==='pending-right'){
+   const deltaX=event.clientX-current.startClientX;
+   const deltaY=event.clientY-current.startClientY;
+   if(Math.hypot(deltaX,deltaY)>=RIGHT_DRAG_THRESHOLD){
+    current.type='arrow';
+    current.moved=true;
+    ensureHighlights(item).highlights.push(current);
+   }else{
+    return;
+   }
+  }
+
+  if(current.type==='arrow'){
+   current.x2=x;
+   current.y2=y;
+  }else{
+   const left=Math.min(current.startX,x);
+   const right=Math.max(current.startX,x);
+   current.x=left;
+   current.w=Math.min(1-left,right-left);
+  }
+
+  renderMarks(overlay,item);
+ });
+
+ const finish=event=>{
+  if(!current)return;
+  if(event&&event.pointerId!==current.pointerId)return;
+
+  if(current.type==='pending-right'){
+   const erased=eraseHighlightAtPoint(item,current.x1,current.y1);
+   editor.lastArrowIndex=null;
+   current=null;
+   if(erased){
+    renderMarks(overlay,item);
+    updateMiniatureItem(pattern.id,editor.kind,editor.index);
+   }
+   return;
+  }
+
+  if(current.type==='arrow'){
+   const dx=current.x2-current.x1;
+   const dy=current.y2-current.y1;
+
+   if(Math.hypot(dx,dy)<.015){
+    ensureHighlights(item).highlights.pop();
+    editor.lastArrowIndex=null;
+   }else{
+    editor.lastArrowIndex=ensureHighlights(item).highlights.length-1;
+   }
+  }else{
+   if(current.w<.006)current.w=.03;
+
+   const finalized={
+    type:'highlight',
+    x:current.x,
+    y:current.y,
+    w:current.w,
+    h:current.h,
+    color:current.color,
+    opacity:current.opacity
+   };
+
+   ensureHighlights(item).highlights.pop();
+   mergeHighlightIntoItem(item,finalized);
+   editor.lastArrowIndex=null;
+  }
+
+  current=null;
+  renderMarks(overlay,item);
+  updateMiniatureItem(pattern.id,editor.kind,editor.index);
+ };
+
+ overlay.addEventListener('pointerup',finish);
+ overlay.addEventListener('pointercancel',finish);
+ overlay.addEventListener('lostpointercapture',finish);
+}
+async function embed(out,item){return item.mime==='image/jpeg'?out.embedJpg(item.bytes):out.embedPng(item.bytes)}
+function hexRgb(hex){const value=String(hex||'#fff200').replace('#','');return rgb(parseInt(value.slice(0,2),16)/255,parseInt(value.slice(2,4),16)/255,parseInt(value.slice(4,6),16)/255)}
+function drawPdfHighlights(page,item,x,y,width,height){
+ for(const mark of ensureHighlights(item)?.highlights||[]){
+  if(mark.type==='arrow'){
+   const startX=x+(mark.x1??0)*width;
+   const startY=y+(1-(mark.y1??0))*height;
+   const endX=x+(mark.x2??0)*width;
+   const endY=y+(1-(mark.y2??0))*height;
+   const dx=endX-startX,dy=endY-startY,distance=Math.hypot(dx,dy);
+   if(distance<1)continue;
+   const thickness=Math.max(1.5,(mark.stroke??.008)*height);
+   const head=Math.max(8,thickness*4);
+   const angle=Math.atan2(dy,dx);
+   const leftX=endX-head*Math.cos(angle-.55),leftY=endY-head*Math.sin(angle-.55);
+   const rightX=endX-head*Math.cos(angle+.55),rightY=endY-head*Math.sin(angle+.55);
+   const options={thickness,color:hexRgb(mark.color),opacity:mark.opacity??.95};
+   page.drawLine({start:{x:startX,y:startY},end:{x:endX,y:endY},...options});
+   page.drawLine({start:{x:endX,y:endY},end:{x:leftX,y:leftY},...options});
+   page.drawLine({start:{x:endX,y:endY},end:{x:rightX,y:rightY},...options});
+   continue;
+  }
+  page.drawRectangle({
+   x:x+mark.x*width,
+   y:y+(1-mark.y-mark.h)*height,
+   width:mark.w*width,
+   height:mark.h*height,
+   color:hexRgb(mark.color),
+   opacity:mark.opacity??.9,
+   borderWidth:0,
+   blendMode:window.PDFLib?.BlendMode?.Multiply
+  });
+ }
+}
+function fitOnPage(page,image,item,x,y,width,height){
+ const scale=Math.min(width/image.width,height/image.height);
+ const drawWidth=image.width*scale,drawHeight=image.height*scale;
+ const drawX=x+(width-drawWidth)/2,drawY=y+(height-drawHeight)/2;
+ // pdf-lib réutilise les octets PNG/JPEG d'origine : aucune recompression supplémentaire ici.
+ page.drawImage(image,{x:drawX,y:drawY,width:drawWidth,height:drawHeight});
+ drawPdfHighlights(page,item,drawX,drawY,drawWidth,drawHeight);
+}
+async function buildPdf(pattern){if(!PDFDocument||!rgb)throw Error('Bibliothèque PDF indisponible.');if(!pattern)throw Error('Aucune
