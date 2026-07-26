@@ -1,0 +1,162 @@
+atureRatios.get(type),width=preview.clientWidth;if(!ratio||!width)return;preview.style.height=`${Math.round(width*ratio)}px`}
+function syncMiniatureGeometry(){els.strip.querySelectorAll('.card[data-pattern-id]').forEach(card=>{const pattern=state.patterns.find(item=>item.id===Number(card.dataset.patternId));if(pattern)applyMiniatureGeometry(card,pattern.type)})}
+function bindMiniPreviewCard(card,pattern){if(!card||!pattern)return;card.querySelectorAll('.mini-cell[data-mini-kind]').forEach(cell=>{const kind=cell.dataset.miniKind,index=cell.dataset.miniIndex===undefined?null:Number(cell.dataset.miniIndex),item=itemAt(pattern,kind,index);renderFrameHighlights(cell,item)})}
+function bindMiniPreviews(){els.strip.querySelectorAll('.card[data-pattern-id]').forEach(card=>{const pattern=state.patterns.find(item=>item.id===Number(card.dataset.patternId));bindMiniPreviewCard(card,pattern)})}
+function createPatternCard(pattern,position){const card=document.createElement('div');card.className='card'+(pattern.id===state.activeId?' active':'')+(pattern.closed?' closed':'');card.dataset.patternId=String(pattern.id);const title=miniatureName(pattern,position);card.innerHTML=`<button class="card-delete" type="button" data-delete-pattern="${pattern.id}" title="Supprimer cette composition" aria-label="Supprimer cette composition">×</button><div class="card-head"><span class="card-title" title="${esc(title)}">${esc(title)}</span></div><div class="card-preview">${miniMarkup(pattern)}</div>`;return card}
+function updateCardTitle(patternId){const pattern=state.patterns.find(item=>item.id===Number(patternId)),card=cardForPattern(patternId);if(!pattern||!card)return;const title=miniatureName(pattern,patternPosition(pattern)),element=card.querySelector('.card-title');if(!element)return;element.textContent=title;element.title=title}
+function updateMiniatureItem(patternId,kind,index=null){const pattern=state.patterns.find(item=>item.id===Number(patternId)),card=cardForPattern(patternId);if(!pattern||!card)return;const selector=`.mini-cell[data-mini-kind="${kind}"]${index===null?'':`[data-mini-index="${Number(index)}"]`}`,cell=card.querySelector(selector);if(!cell)return;renderFrameHighlights(cell,itemAt(pattern,kind,index))}
+function replacePatternCard(patternId){const pattern=state.patterns.find(item=>item.id===Number(patternId)),current=cardForPattern(patternId);if(!pattern||!current)return;const replacement=createPatternCard(pattern,patternPosition(pattern));current.replaceWith(replacement);applyMiniatureGeometry(replacement,pattern.type);requestAnimationFrame(()=>bindMiniPreviewCard(replacement,pattern))}
+function renderStrip(){
+ els.strip.innerHTML='';
+ state.patterns.forEach((pattern,position)=>{const card=createPatternCard(pattern,position);els.strip.appendChild(card);applyMiniatureGeometry(card,pattern.type)});
+ const actions=document.createElement('div');
+ actions.className='rail-actions';
+ actions.innerHTML=`<button class="rail-action new" id="newCard" type="button" title="Nouvelle composition" aria-label="Nouvelle composition">＋</button><button class="rail-action" id="switchPattern" type="button" title="Changer de gabarit" aria-label="Changer de gabarit">⇄</button>`;
+ els.strip.appendChild(actions);
+ requestAnimationFrame(()=>{
+  bindMiniPreviews();
+  scrollActiveCardIfChanged();
+ });
+}
+function scrollActiveCardIfChanged(){if(state.activeId===lastScrolledPatternId)return;els.strip.querySelector('.card.active')?.scrollIntoView({block:'nearest'});lastScrolledPatternId=state.activeId}
+function renderChrome(pattern=active()){syncAutomaticFolderName();els.pdfName.value=pattern?.name||'';els.statusName.textContent=pattern?.name||'';els.statusInfo.textContent=pattern?typeLabel(pattern.type)+(pattern.closed?' · clôturé':''):'';document.querySelectorAll('.template').forEach(button=>button.classList.toggle('active',pattern&&button.dataset.type===pattern.type));els.viewPdf.disabled=!pattern}
+function activatePattern(patternId){const pattern=state.patterns.find(item=>item.id===Number(patternId));if(!pattern)return;const previousId=state.activeId;state.activeId=pattern.id;state.target=null;state.editor=null;document.body.classList.remove('editor-open');cardForPattern(previousId)?.classList.remove('active');cardForPattern(pattern.id)?.classList.add('active');renderViewer();renderChrome(pattern);scrollActiveCardIfChanged()}
+function render(){const pattern=active(),wasEditorOpen=document.body.classList.contains('editor-open');document.body.classList.toggle('editor-open',!!state.editor);if(wasEditorOpen&&!state.editor)refreshMiniatureRatios();renderStrip();renderViewer();renderChrome(pattern)}
+function rangesOverlapOrTouch(a1,a2,b1,b2,gap=.004){return Math.max(a1,b1)<=Math.min(a2,b2)+gap}
+function mergeHighlightIntoItem(item,mark){
+ const list=ensureHighlights(item).highlights;
+ const merged={type:'highlight',...mark};
+ for(let i=list.length-1;i>=0;i--){
+  const m=list[i];
+  if(m.type==='arrow')continue;
+  const sameColor=m.color===merged.color;
+  const sameBand=rangesOverlapOrTouch(m.y,m.y+m.h,merged.y,merged.y+merged.h,Math.max(m.h,merged.h)*0.45);
+  const touchX=rangesOverlapOrTouch(m.x,m.x+m.w,merged.x,merged.x+merged.w,.01);
+  if(sameColor&&sameBand&&touchX){
+   const left=Math.min(m.x,merged.x),right=Math.max(m.x+m.w,merged.x+merged.w),top=Math.min(m.y,merged.y),bottom=Math.max(m.y+m.h,merged.y+merged.h);
+   merged.x=left;merged.y=top;merged.w=Math.min(1-left,right-left);merged.h=Math.min(1-top,bottom-top);
+   list.splice(i,1);
+  }
+ }
+ list.push(merged);
+ return merged;
+}
+function eraseHighlightAtPoint(item,x,y){
+ const list=ensureHighlights(item).highlights;
+ for(let i=list.length-1;i>=0;i--){
+  const mark=list[i];
+  if(mark.type==='arrow')continue;
+  const inside=x>=mark.x&&x<=mark.x+mark.w&&y>=mark.y&&y<=mark.y+mark.h;
+  if(inside){
+   list.splice(i,1);
+   return true;
+  }
+ }
+ return false;
+}
+function openEditor(kind,index){const pattern=active(),item=itemAt(pattern,kind,index);if(!item)return;state.editor={kind,index,color:'#fff200',highlightThickness:14,arrowThickness:2,lastArrowIndex:null,drawing:null};state.target=null;render()}
+function renderMarks(container,item){renderVisualMarks(container,item)}
+function renderPaintEditor(){
+ const pattern=active(),editor=state.editor,item=itemAt(pattern,editor.kind,editor.index);
+ if(!item){state.editor=null;return renderViewer()}
+
+ const root=document.createElement('div');
+ root.className='paint-editor';
+ root.innerHTML=`<div class="paint-toolbar">
+  <button class="color-btn ${editor.color==='#fff200'?'active':''}" data-color="#fff200" style="background:#fff200" aria-label="Jaune" title="Jaune"></button>
+  <button class="color-btn ${editor.color==='#39ff14'?'active':''}" data-color="#39ff14" style="background:#39ff14" aria-label="Vert" title="Vert"></button>
+  <button class="color-btn ${editor.color==='#ff6666'?'active':''}" data-color="#ff6666" style="background:#ff6666" aria-label="Rouge" title="Rouge"></button>
+
+  <label class="thickness">
+   <strong>Marqueur</strong>
+   <input id="highlightThickness" type="range" min="6" max="48" value="${editor.highlightThickness}">
+   <span id="highlightValue">${editor.highlightThickness}px</span>
+  </label>
+
+  <label class="thickness arrow-thickness">
+   <span class="arrow-color-dot" aria-hidden="true"></span>
+   <strong>Flèche</strong>
+   <input id="arrowThickness" type="range" min="2" max="18" value="${editor.arrowThickness}">
+   <span id="arrowValue">${editor.arrowThickness}px</span>
+  </label>
+
+  <button class="paint-btn" id="paintUndo">Annuler</button>
+  <button class="paint-btn" id="paintClear">Effacer</button>
+  <span class="paint-hint">Clic gauche : surlignage · clic droit : flèche ou effacer un surlignage</span>
+ </div>
+ <div class="paint-stage" id="paintStage">
+  <div class="paint-media">
+   <img id="paintImage" src="${item.previewUrl||item.url}" alt="${esc(item.name||'Document')}">
+   <div class="paint-overlay" id="paintOverlay"></div>
+  </div>
+ </div>`;
+
+ els.viewer.appendChild(root);
+
+ const overlay=$('paintOverlay'),stage=$('paintStage');
+ renderMarks(overlay,item);
+
+ stage.addEventListener('click',event=>{
+  if(event.target!==stage)return;
+  state.editor=null;
+  render();
+ });
+
+ root.querySelectorAll('[data-color]').forEach(button=>button.onclick=()=>{
+  editor.color=button.dataset.color;
+  renderViewer();
+ });
+
+ $('highlightThickness').oninput=event=>{
+  editor.highlightThickness=Number(event.target.value);
+  $('highlightValue').textContent=`${editor.highlightThickness}px`;
+ };
+
+ $('arrowThickness').oninput=event=>{
+  editor.arrowThickness=Number(event.target.value);
+  $('arrowValue').textContent=`${editor.arrowThickness}px`;
+
+  if(Number.isInteger(editor.lastArrowIndex)){
+   const lastArrow=ensureHighlights(item).highlights[editor.lastArrowIndex];
+   if(lastArrow?.type==='arrow'){
+    const rect=overlay.getBoundingClientRect();
+    lastArrow.stroke=editor.arrowThickness/Math.max(1,rect.height);
+    renderMarks(overlay,item);
+    updateMiniatureItem(pattern.id,editor.kind,editor.index);
+   }
+  }
+ };
+
+ $('paintUndo').onclick=()=>{
+  ensureHighlights(item).highlights.pop();
+  editor.lastArrowIndex=null;
+  renderMarks(overlay,item);
+  updateMiniatureItem(pattern.id,editor.kind,editor.index);
+ };
+
+ $('paintClear').onclick=()=>{
+  ensureHighlights(item).highlights.length=0;
+  editor.lastArrowIndex=null;
+  renderMarks(overlay,item);
+  updateMiniatureItem(pattern.id,editor.kind,editor.index);
+ };
+
+ overlay.addEventListener('contextmenu',event=>event.preventDefault());
+
+ let current=null;
+ const RIGHT_DRAG_THRESHOLD=10;
+
+ overlay.addEventListener('pointerdown',event=>{
+  if(event.button!==0&&event.button!==2)return;
+
+  event.preventDefault();
+  overlay.setPointerCapture(event.pointerId);
+
+  editor.lastArrowIndex=null;
+
+  const rect=overlay.getBoundingClientRect();
+  const x=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width));
+  const y=Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height));
+
+  if(event.button===2){
+   current={
