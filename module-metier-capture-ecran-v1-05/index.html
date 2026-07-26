@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chargement — Module métier de capture d'écran V1.05</title>
+<style>
+html,body{height:100%;margin:0;background:#090b0f;color:#f5f5f7;font-family:Segoe UI,Arial,sans-serif}body{display:grid;place-items:center}.box{max-width:560px;padding:32px;text-align:center;border:1px solid rgba(255,255,255,.12);border-radius:18px;background:#151920}h1{font-size:21px;margin:0 0 12px}p{color:#aaa;margin:8px 0}.error{color:#ff6961;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div class="box"><h1>Module métier de capture d'écran — V1.05</h1><p id="status">Chargement de l'application…</p><p class="error" id="error"></p></div>
+<script>
+(async()=>{
+ const files=[
+  'source/part-00.txt','source/part-01.txt','source/part-02.txt','source/part-03.txt','source/part-04.txt','source/part-05.txt','source/part-06.txt',
+  'source/part-07-0.txt','source/part-07-1.txt','source/part-08-0.txt','source/part-08-1.txt'
+ ];
+ try{
+  const parts=[];
+  for(let i=0;i<files.length;i++){
+   document.getElementById('status').textContent=`Chargement ${i+1}/${files.length}…`;
+   const response=await fetch(files[i],{cache:'no-store'});
+   if(!response.ok)throw new Error(`${files[i]} : HTTP ${response.status}`);
+   parts.push(await response.text());
+  }
+  const html=parts.join('');
+  if(!html.startsWith('<!doctype html>')||!html.trimEnd().endsWith('</html>'))throw new Error('Le fichier reconstitué est incomplet.');
+  const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+  location.replace(url);
+ }catch(error){
+  document.getElementById('status').textContent='Chargement impossible.';
+  document.getElementById('error').textContent=String(error?.message||error);
+ }
+})();
+</script>
+</body>
+</html>
