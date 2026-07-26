@@ -1,0 +1,10 @@
+n.pdfNameManual=!!els.pdfName.value.trim();els.statusName.textContent=pattern.name;updateCardTitle(pattern.id)});
+els.quickZip.onclick=quickZip;els.viewPdf.onclick=()=>quick(active(),false);els.newPattern.onclick=()=>{createPattern(active()?.type||'combo');render()};els.closePattern.onclick=()=>{const pattern=active();pattern.closed=true;createPattern(pattern.type);render()};els.clearAll.onclick=()=>{if(confirm('Réinitialiser complètement l’application ?')){purgeSensitiveState();nextId=1;els.zipName.value='Dossier PDF';createPattern();render();notify('Application réinitialisée.')}};
+window.addEventListener('resize',()=>{if(state.editor)return;refreshMiniatureRatios();syncMiniatureGeometry();const pattern=active(),sheet=els.viewer.querySelector('.sheet');if(pattern&&sheet){fitSheet(sheet,pattern);requestAnimationFrame(bindCenterFrames)}});
+function wipeItem(item){if(!item)return;try{item.bytes?.fill?.(0)}catch(_){}releaseObjectUrl(item.url);releaseObjectUrl(item.previewUrl);releaseObjectUrl(item.thumbnailUrl);item.bytes=null;item.url=null;item.previewUrl=null;item.thumbnailUrl=null;if(Array.isArray(item.highlights))item.highlights.length=0}
+function purgeSensitiveState(){state.importGeneration++;state.importOperations.clear();state.pendingCcPatternId=null;for(const pattern of state.patterns){wipeItem(pattern.cc);wipeItem(pattern.index);pattern.captures.forEach(wipeItem);pattern.captures.length=0}state.patterns.length=0;state.activeId=null;state.target=null;state.editor=null;for(const url of state.objectUrls){try{URL.revokeObjectURL(url)}catch(_){}}state.objectUrls.clear();document.body.classList.remove('editor-open')}
+window.addEventListener('pagehide',purgeSensitiveState);window.addEventListener('beforeunload',purgeSensitiveState);window.addEventListener('pageshow',event=>{if(event.persisted){purgeSensitiveState();nextId=1;createPattern();render()}});
+refreshMiniatureRatios();createPattern();render();
+</script>
+</body>
+</html>
